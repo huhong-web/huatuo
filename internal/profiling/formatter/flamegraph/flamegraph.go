@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package flamegraph writes an interactive SVG flame graph via the JS-enhanced renderer.
+// Package flamegraph renders profiling windows as SVG flamegraphs.
 package flamegraph
 
 import (
@@ -20,11 +20,12 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strconv"
+	"strings"
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
-
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -61,27 +62,7 @@ func (f *formatter) Add(ctx context.Context, w *types.AggregationWindow) error {
 		return err
 	}
 
-	var frames []types.ProfileFrame
-	a := &w.Aggregated
-	for i := range a.Samples {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		sample := &a.Samples[i]
-		var kernelStart int
-		frames, kernelStart = profilewindow.AppendFrames(frames[:0], a, sample)
-		if err := f.aggregator.Add(&aggregation.Sample{
-			UserFrames:   frames[:kernelStart],
-			KernelFrames: frames[kernelStart:],
-			Labels:       profilewindow.Labels(a, sample),
-			Value:        sample.Value,
-		}); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return f.aggregator.AddProfile(ctx, &w.Aggregated)
 }
 
 func (f *formatter) Complete(ctx context.Context) error {
@@ -93,30 +74,45 @@ func (f *formatter) Complete(ctx context.Context) error {
 		return nil
 	}
 
-	w := types.AggregationWindow{Aggregated: f.aggregator.Drain()}
-	if err := output.ClampNegativeSamples(ctx, f.taskID, &w.Aggregated); err != nil {
+	aggregate := f.aggregator.Drain()
+	if err := output.ClampNegativeSamples(ctx, f.taskID, &aggregate); err != nil {
 		return err
 	}
+
 	var tree processor
 	var total int64
-	if err := output.WalkWindow(ctx, &w, func(frames []string, value int64) error {
-		// Zero identities remain in the aggregate but must not affect graph height.
-		if value == 0 {
-			return nil
+	var stack []frameKey
+	var labels []string
+	var frames []types.ProfileFrame
+	for i := range aggregate.Samples {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-
-		if value > math.MaxInt64-total {
+		sample := &aggregate.Samples[i]
+		// Zero identities remain in the aggregate but must not affect graph height.
+		if sample.Value == 0 {
+			continue
+		}
+		if sample.Value > math.MaxInt64-total {
 			return fmt.Errorf("flamegraph: total weight overflows int64")
 		}
+		total += sample.Value
 
-		total += value
-		tree.Process(Stack{
-			Names:   frames,
-			Samples: value,
-		})
-		return nil
-	}); err != nil {
-		return err
+		// Keep the full frame identity until signed weights have been combined.
+		labels = output.DisplayLabels(labels[:0], window.Labels(&aggregate, sample))
+		stack = stack[:0]
+		for _, label := range labels {
+			stack = append(stack, frameKey{ProfileFrame: types.ProfileFrame{Name: label}})
+		}
+		var kernelStart int
+		frames, kernelStart = window.AppendFrames(frames[:0], &aggregate, sample)
+		for j, frame := range frames {
+			stack = append(stack, frameKey{ProfileFrame: frame, kernel: j >= kernelStart})
+		}
+		if sample.UserStack == 0 && sample.KernelStack == 0 {
+			stack = append(stack, frameKey{ProfileFrame: types.ProfileFrame{Name: "[unknown]"}})
+		}
+		tree.Process(stack, sample.Value)
 	}
 
 	return f.destination.WriteAndClose(func(w io.Writer) error {
@@ -125,3 +121,35 @@ func (f *formatter) Complete(ctx context.Context) error {
 }
 
 func (f *formatter) Close() error { return f.destination.Close() }
+
+func (frame frameKey) displayName() string {
+	name := frame.Name
+	if frame.File != "" && frame.Line > 0 {
+		// Escape control characters and keep quotes around paths containing spaces.
+		file := strconv.Quote(frame.File)
+		if !strings.Contains(frame.File, " ") {
+			file = file[1 : len(file)-1]
+		}
+		name += " " + file + ":" + strconv.FormatInt(frame.Line, 10)
+	}
+	if frame.kernel {
+		name += "_[k]"
+	}
+	return name
+}
+
+// Merge instruction offsets on the same line only for main kernel symbols.
+func kernelFunction(name string) string {
+	symbol, ok := strings.CutSuffix(name, " [kernel]")
+	if !ok {
+		return name
+	}
+	fn, offset, ok := strings.Cut(symbol, "/+")
+	if !ok || fn == "" {
+		return name
+	}
+	if _, err := strconv.ParseUint(offset, 10, 64); err != nil {
+		return name
+	}
+	return fn
+}

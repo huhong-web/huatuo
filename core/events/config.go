@@ -18,10 +18,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync/atomic"
 
 	"github.com/ccfos/huatuo/internal/matcher"
+	"github.com/ccfos/huatuo/internal/symbol"
 )
 
 // Config holds event tracing configuration.
@@ -45,17 +45,13 @@ type Config struct {
 	}
 
 	Dropwatch struct {
-		Filter             string `default:"tcp"`
-		MaxEventsPerSecond uint64 `default:"100"`
+		EnableLine         symbol.LineMode `default:"0"`
+		Filter             string          `default:"tcp"`
+		MaxEventsPerSecond uint64          `default:"100"`
 		ExcludeContainers  []string
 	}
 
-	TCPRetransmit struct {
-		Filter             string `default:""`
-		EnableTLP          bool   `default:"false"`
-		EnableDropwatch    bool   `default:"false"`
-		MaxEventsPerSecond uint64 `default:"100"`
-	}
+	TCPRetransmit TCPRetransmitConfig
 
 	Netdev struct {
 		DeviceList []string
@@ -90,6 +86,9 @@ func configSnapshot() *Config {
 
 // Validate rejects invalid event tracing settings.
 func (c *Config) Validate() error {
+	if err := c.Dropwatch.EnableLine.Validate(); err != nil {
+		return fmt.Errorf("EventTracing.Dropwatch.EnableLine: %w", err)
+	}
 	if c.SchedTick.IntervalThreshold == 0 {
 		return errors.New("scheduler tick interval threshold must be greater than zero")
 	}
@@ -121,12 +120,4 @@ func (c *Config) Clone() *Config {
 		dst.IssuesList[i] = slices.Clone(c.IssuesList[i])
 	}
 	return &dst
-}
-
-func effectiveTCPRetransmitFilter(config *Config) string {
-	filter := strings.TrimSpace(config.TCPRetransmit.Filter)
-	if filter == "" && config.TCPRetransmit.EnableDropwatch {
-		return "tcp"
-	}
-	return filter
 }

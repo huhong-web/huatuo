@@ -84,7 +84,7 @@ func TestLoadConfig(t *testing.T) {
 	set.Int("duration", 30, "")
 	set.Int("aggr-interval", 10, "")
 	set.Bool("offcpu-stats", true, "")
-	set.Bool("require-hardware-pmu", true, "")
+	set.Bool("with-hardware-pmu", true, "")
 	cfg, err := loadConfig(cli.NewContext(nil, set, nil))
 	if err != nil {
 		t.Fatal(err)
@@ -100,6 +100,22 @@ func TestLoadConfig(t *testing.T) {
 	}
 	if cfg.Provider.PID() != 123 || len(cfg.Provider.PIDs) != 2 || len(cfg.Provider.CPUIDs) != 1 || cfg.Provider.CPUIDs[0] != 0 {
 		t.Fatalf("incorrect target selection: %+v", cfg.Provider)
+	}
+}
+
+func TestLoadNativeSourceLineSettings(t *testing.T) {
+	for _, mode := range []int{0, 1, 2} {
+		args := []string{"--type", "cpu", "--language", "c"}
+		if mode != 0 {
+			args = append(args, "--enable-line", strconv.Itoa(mode))
+		}
+		cfg, err := loadConfig(newValidationCLIContext(t, args...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if int(cfg.Provider.LineMode) != mode {
+			t.Fatalf("line mode = %d, want %d", cfg.Provider.LineMode, mode)
+		}
 	}
 }
 

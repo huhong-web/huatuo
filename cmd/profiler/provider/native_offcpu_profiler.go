@@ -216,7 +216,7 @@ func (r *ringBufferContext) readOffCPUBatch(enqueue func(*pipeline.SampleBatch) 
 func (r *ringBufferContext) enqueueOffCPUBatch(events []any, enqueue func(*pipeline.SampleBatch) error) error {
 	stacks := nativeStackResolver{
 		bpf:        r.bpf,
-		usym:       r.usym,
+		symbols:    r.symbols,
 		stackMapID: r.stackMapAID,
 	}
 	// Reuse immutable frames within this batch; later batches resolve anew.
@@ -233,7 +233,7 @@ func (r *ringBufferContext) enqueueOffCPUBatch(events []any, enqueue func(*pipel
 		labels := append(
 			nativeProcessLabels(pid, taskCommString(event.Base.Comm)),
 			types.ProfileCPULabel(event.CPU),
-			types.ProfileStringLabel("offcpu_reason", offCPUReason(event.Kind)),
+			types.ProfileStringLabel(types.ProfileLabelOffCPUReason, offCPUReason(event.Kind)),
 		)
 		labels, err := types.NormalizeLabels(labels)
 		if err != nil {
