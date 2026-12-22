@@ -19,6 +19,9 @@ import (
 	"github.com/ccfos/huatuo/internal/timeutil"
 )
 
+// TracerNameDropwatch identifies stored dropwatch observations.
+const TracerNameDropwatch = "dropwatch"
+
 // DropWatchTracing is the canonical JSON schema for a dropwatch event,
 // shared between the dropwatch tool (producer) and huatuo-bamai (consumer).
 //
@@ -51,6 +54,8 @@ type DropWatchTracing struct {
 	PacketLenBytes          uint32              `json:"packet_len_bytes"`
 	Layers                  *packet.Packet      `json:"layers,omitempty"`
 	Stack                   string              `json:"stack"`
+	// StackLocations holds an innermost-first source chain at each physical stack index.
+	StackLocations [][]ProfileFrame `json:"stack_locations,omitempty"`
 }
 
 // DropwatchStatus reports cumulative diagnostic counters for one dropwatch instance.

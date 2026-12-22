@@ -37,6 +37,7 @@ func TestValidateFlags(t *testing.T) {
 		{name: "format missing", args: []string{"--output-path", "profile"}, wantErr: "must both be specified"},
 		{name: "path missing", args: []string{"--output-format", "collapsed"}, wantErr: "must both be specified"},
 		{name: "empty path", args: []string{"--output-format", "collapsed", "--output-path", ""}, wantErr: "must not be empty"},
+		{name: "blank TUI path", args: []string{"--output-format", "tui", "--output-path", " "}, wantErr: "--output-path must not be empty"},
 		{name: "stdout", args: []string{"--output-format", "collapsed", "--output-path", "stdout"}},
 		{name: "stdout alias", args: []string{"--output-format", "collapsed", "--output-path", "-"}},
 		{name: "collapsed", args: []string{"--output-format", "collapsed", "--output-path", "profile"}},
@@ -46,6 +47,7 @@ func TestValidateFlags(t *testing.T) {
 		{name: "remote-store", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--task-id", "task"}},
 		{name: "remote missing task", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock"}, wantErr: "--task-id must not be empty"},
 		{name: "local task", args: []string{"--output-format", "collapsed", "--output-path", "profile", "--task-id", "task"}},
+		{name: "invalid line mode", args: []string{"--enable-line", "3"}, wantErr: "--enable-line"},
 		{name: "unexpected argument", args: []string{"extra"}, wantErr: "unexpected arguments"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -82,12 +84,16 @@ func TestLoadConfig(t *testing.T) {
 		"--cpu-list", "0",
 		"--duration", "5",
 		"--max-events-per-second-per-cpu", "1000",
+		"--enable-line", "2",
 		"--output-format", "svg",
 	)
 
 	cfg, err := loadConfig(ctx)
 	if err != nil {
 		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if cfg.lineMode != 2 {
+		t.Fatalf("source line settings = %+v", cfg)
 	}
 	if cfg.bpfPath != "/tmp/irqtracing.o" || cfg.cpuID != 0 ||
 		cfg.duration != 5 || cfg.maxEventsPerSecondPerCPU != 1000 ||
@@ -100,6 +106,9 @@ func TestDefaultOutputIsCollapsed(t *testing.T) {
 	cfg, err := loadConfig(newOutputFlagContext(t))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg.lineMode != 0 {
+		t.Fatalf("unexpected default source settings: %+v", cfg)
 	}
 	if cfg.output != profileroutput.FormatCollapsed {
 		t.Fatalf("default output = %q, want collapsed", cfg.output)

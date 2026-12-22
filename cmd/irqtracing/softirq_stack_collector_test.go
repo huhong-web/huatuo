@@ -18,10 +18,12 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/profiling/profile"
+	"github.com/ccfos/huatuo/internal/symbol"
 
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 )
@@ -105,6 +107,27 @@ func TestSoftIRQNormalStopPreservesDetachFailure(t *testing.T) {
 	}
 }
 
+type emptyIRQMaps struct{ orderMockBPF }
+
+func (*emptyIRQMaps) DumpMapByName(string) ([]bpf.MapItem, error) { return nil, nil }
+
+func TestSoftIRQRemoteOutputRequiresAWindow(t *testing.T) {
+	c := &collector{
+		requireProfile: true,
+		bpfObj: &emptyIRQMaps{orderMockBPF: orderMockBPF{
+			ids:  map[string]uint32{droppedSamplesMap: 1},
+			vals: map[uint32][]byte{1: make([]byte, 8)},
+		}},
+	}
+	err := c.Finalize(t.Context(), func(*pipeline.SampleBatch) error {
+		t.Fatal("empty collection was enqueued")
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "no IRQ profile window to publish") {
+		t.Fatalf("Finalize() error = %v, want an empty publication error", err)
+	}
+}
+
 type closeIRQBPFStub struct {
 	bpf.BPF
 	err   error
@@ -119,9 +142,14 @@ func (b *closeIRQBPFStub) Close() error {
 func TestSoftIRQStopPreservesCloseFailure(t *testing.T) {
 	failure := errors.New("IRQ BPF close failed")
 	obj := &closeIRQBPFStub{err: failure}
-	c := &collector{bpfObj: obj}
+	resolver := newTestIRQResolver(t)
+	c := &collector{bpfObj: obj, symbols: resolver}
 	if err := c.Stop(); !errors.Is(err, failure) {
 		t.Fatalf("Stop() error=%v, want %v", err, failure)
+	}
+
+	if _, err := resolver.Symbolize(0, nil); !errors.Is(err, symbol.ErrResolverClosed) {
+		t.Fatalf("resolve after BPF close failure: %v, want closed", err)
 	}
 
 	if err := c.Stop(); err != nil || obj.calls != 1 {
